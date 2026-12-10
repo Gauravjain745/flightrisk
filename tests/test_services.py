@@ -32,3 +32,34 @@ def test_llm_failure_falls_back_to_template(monkeypatch, client):
     monkeypatch.setattr(advisor, "_client", lambda: Broken())
     advice = client.get("/api/v1/trips/ATL/MCO/advice", params={"date": "2025-02-10"}).json()
     assert advice["generated_by"] == "template"
+
+
+def test_safest_hour_ignores_thin_samples():
+    from app.schemas import RouteReport, SlotRisk
+
+    report = RouteReport(
+        origin="ATL", dest="MCO", month=12, time_block=None, flights_analyzed=500, on_time_rate=0.7,
+        delay_rate=0.25, cancel_rate=0.05, avg_delay_minutes=60, causes=[], airlines=[], by_day=[],
+        by_hour=[SlotRisk(slot=5, flights=4, disruption_rate=0.0), SlotRisk(slot=8, flights=120, disruption_rate=0.15),
+                 SlotRisk(slot=19, flights=90, disruption_rate=0.4)],
+    )
+    f = advisor.facts(report, None)
+    assert f["safest_departure_hour"] == "8 AM"
+    assert f["riskiest_departure_hour"] == "7 PM"
+
+
+def test_retired_model_falls_back(monkeypatch):
+    class Models:
+        @staticmethod
+        def list():
+            class R:
+                data = [type("M", (), {"id": "openai/gpt-oss-120b"})(), type("M", (), {"id": "llama-3.1-8b-instant"})()]
+            return R()
+
+    class Client:
+        models = Models()
+
+    advisor._model.cache_clear()
+    monkeypatch.setattr(advisor, "_client", lambda: Client())
+    assert advisor._model() == "openai/gpt-oss-120b"
+    advisor._model.cache_clear()

@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 MONTHS = ["", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
           "November", "December"]
 HOURS = {h: f"{(h % 12) or 12} {'AM' if h < 12 else 'PM'}" for h in range(24)}
+MIN_SLOT_FLIGHTS = 30
+PREFERRED_MODELS = ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "llama-3.1-8b-instant", "openai/gpt-oss-20b"]
 
 SYSTEM = (
     "You are a concise travel analyst. Using ONLY the JSON facts provided, write 2-3 short sentences for a traveler: "
@@ -27,8 +29,9 @@ SYSTEM = (
 
 
 def facts(report: RouteReport, predicted: float | None) -> dict:
-    best_hour = min(report.by_hour, key=lambda s: s.disruption_rate, default=None)
-    worst_hour = max(report.by_hour, key=lambda s: s.disruption_rate, default=None)
+    hours = [h for h in report.by_hour if h.flights >= MIN_SLOT_FLIGHTS]
+    best_hour = min(hours, key=lambda s: s.disruption_rate, default=None)
+    worst_hour = max(hours, key=lambda s: s.disruption_rate, default=None)
     return {
         "route": f"{report.origin} to {report.dest}",
         "period": MONTHS[report.month] if report.month else "the past year",
@@ -70,18 +73,48 @@ def _client() -> OpenAI | None:
                   max_retries=1) if s.llm_api_key else None
 
 
+@lru_cache
+def _model() -> str:
+    """Use the configured model if the provider still serves it; otherwise the best available fallback.
+
+    Providers retire models regularly, so this keeps the feature alive without a redeploy.
+    """
+    configured = get_settings().llm_model
+    try:
+        available = {m.id for m in _client().models.list().data}
+    except Exception as exc:
+        logger.warning("could not list LLM models (%s); using %s", exc, configured)
+        return configured
+    choice = next((m for m in [configured, *PREFERRED_MODELS] if m in available), None)
+    choice = choice or sorted(available)[0]
+    if choice != configured:
+        logger.warning("LLM model %s unavailable; using %s", configured, choice)
+    return choice
+
+
+_advice_cache: dict[str, Advice] = {}
+
+
 def advise(report: RouteReport, predicted: float | None) -> Advice:
     f = facts(report, predicted)
+    key = json.dumps(f, sort_keys=True)
+    if key in _advice_cache:
+        return _advice_cache[key]
     client = _client()
     if client is not None:
         try:
+            model = _model()
+            extra = {"reasoning_effort": "low"} if model.startswith("openai/gpt-oss") else {}
             response = client.chat.completions.create(
-                model=get_settings().llm_model, temperature=0.2, max_tokens=180,
-                messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": json.dumps(f)}],
+                model=model, temperature=0.2, max_tokens=400, **extra,
+                messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": key}],
             )
             text = (response.choices[0].message.content or "").strip()
             if text:
-                return Advice(text=text, generated_by="llm")
+                if len(_advice_cache) > 1000:
+                    _advice_cache.clear()
+                _advice_cache[key] = Advice(text=text, generated_by="llm")
+                return _advice_cache[key]
         except Exception as exc:
             logger.warning("LLM advice failed, using template: %s", exc)
     return Advice(text=template_advice(f), generated_by="template")
