@@ -48,6 +48,7 @@ flowchart LR
 | **DuckDB for heavy transforms, Postgres for serving** | Millions of raw rows are crunched in-process in seconds, then reduced to compact marts so every API query is a small indexed aggregate that fits a free-tier database. |
 | **Incremental, month-by-month ingestion** | Each month is downloaded, converted to a compressed Parquet partition and the raw CSV deleted immediately, so disk use stays at about one raw month. Months already processed are skipped, and a rolling 24-month window is kept. |
 | **Free, public data lake on GitHub Releases** | Cleaned partitions live as release assets: versioned, free, and queryable by URL from DuckDB or pandas. No laptop or paid bucket is needed. |
+| **Two interchangeable sources** | The default source is the public Hugging Face mirror of BTS On-Time Performance (identical BTS columns, in Parquet). DuckDB reads only the needed columns over HTTP in a single pass. The direct BTS downloader is kept as a second source, because transtats.bts.gov often refuses scripted and cloud traffic. |
 | **Resilient downloader** | The BTS server drops non-browser clients, so the downloader streams with browser headers over HTTP/1.1, alternates hosts and retries with backoff. |
 | **Atomic mart reload** | All tables are replaced in one transaction, so users never see a half-loaded dataset. |
 | **Time-based model validation** | The model trains on earlier months and is scored on the latest 2 months (ROC-AUC, Brier), so the metric reflects predicting the future rather than memorizing the past. |
@@ -118,7 +119,8 @@ On every push: lint, Alembic upgrade and downgrade against a real Postgres conta
 
 ## Data sources
 
-- [Bureau of Transportation Statistics: Airline On-Time Performance](https://www.transtats.bts.gov/)
+- [Bureau of Transportation Statistics: Airline On-Time Performance](https://www.transtats.bts.gov/) (original source)
+- [Hugging Face mirror of the BTS data: rwcitek/bts](https://huggingface.co/datasets/rwcitek/bts) (default ingestion source)
 - [FAA National Airspace System Status](https://nasstatus.faa.gov/)
 - [National Weather Service API](https://www.weather.gov/documentation/services-web-api)
 

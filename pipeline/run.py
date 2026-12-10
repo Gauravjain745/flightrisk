@@ -5,7 +5,8 @@
   train    delay model on the same partitions -> models/
 
 Usage:
-  python -m pipeline.run --months 24          # real data
+  python -m pipeline.run --months 24          # real data (Hugging Face mirror of BTS, default)
+  python -m pipeline.run --source bts         # real data straight from transtats.bts.gov
   python -m pipeline.run --sample             # synthetic data in BTS format, no network
   python -m pipeline.run --skip-ingest        # rebuild marts/model from existing partitions
 """
@@ -21,6 +22,7 @@ import duckdb
 
 from app.core.db import engine
 from pipeline import sample_data, train
+from pipeline.hf_source import ingest_hf
 from pipeline.ingest import RAW_DIR, ingest
 from pipeline.load import load_marts
 from pipeline.transform import CLEAN_DIR, CLEAN_GLOB, build_marts, clean_csv, load_flights
@@ -41,6 +43,7 @@ def build_sample() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--months", type=int, default=24)
+    parser.add_argument("--source", choices=["hf", "bts"], default="hf")
     parser.add_argument("--sample", action="store_true")
     parser.add_argument("--skip-ingest", action="store_true")
     parser.add_argument("--skip-train", action="store_true")
@@ -51,7 +54,7 @@ def main() -> None:
     if args.sample:
         build_sample()
     elif not args.skip_ingest:
-        partitions = ingest(args.months)
+        partitions = ingest_hf(args.months) if args.source == "hf" else ingest(args.months)
         logger.info("ingest: %d monthly partitions ready", len(partitions))
 
     if not list(CLEAN_DIR.glob("*.parquet")):

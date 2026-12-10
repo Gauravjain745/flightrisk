@@ -36,25 +36,32 @@ def ingest(months: int, clean_dir: Path = CLEAN_DIR, raw_dir: Path = RAW_DIR, fe
     """Ensure the newest `months` published months exist as Parquet; prune anything older."""
     con = duckdb.connect()
     kept: list[Path] = []
-    for year, month in candidate_months(months):
+    candidates = candidate_months(months)
+    for year, month in candidates:
         if len(kept) == months:
             break
         target = partition_path(year, month, clean_dir)
         if target.exists():
             kept.append(target)
             continue
-        csv = fetch(year, month, raw_dir)
+        try:
+            csv = fetch(year, month, raw_dir)
+        except RuntimeError as exc:
+            logger.warning("skipping %s-%02d: %s", year, month, exc)
+            csv = None
         if csv is None:
-            if not kept:
-                continue
-            logger.warning("gap: %s-%02d missing, stopping at %d months", year, month, len(kept))
-            break
+            if kept:
+                logger.warning("gap: %s-%02d unavailable this run; it will be retried next run", year, month)
+            continue
         rows = clean_csv(con, str(csv), target)
         csv.unlink(missing_ok=True)
         logger.info("partition %s: %s flights in scope", target.name, f"{rows:,}")
         kept.append(target)
 
-    for stale in set(clean_dir.glob("flights_*.parquet")) - set(kept):
+    if not kept:
+        raise RuntimeError("No months could be downloaded and no cached partitions exist")
+    window = {partition_path(y, m, clean_dir) for y, m in candidates}
+    for stale in set(clean_dir.glob("flights_*.parquet")) - window - set(kept):
         stale.unlink()
         logger.info("pruned %s (outside the %d-month window)", stale.name, months)
     return sorted(kept)

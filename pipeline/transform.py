@@ -27,36 +27,43 @@ TIME_BLOCK_SQL = """
 CAUSES = ["carrier", "weather", "nas", "security", "late_aircraft"]
 
 
+def clean_select(source: str, where: str = "TRUE") -> str:
+    """Typed, scoped SELECT over any relation with the BTS On-Time Performance column names."""
+    airports = ", ".join(f"'{c}'" for c in AIRPORTS)
+    dep_hour = "CAST(CRSDepTime AS INTEGER) // 100 % 24"
+    arr_hour = "CAST(CRSArrTime AS INTEGER) // 100 % 24"
+    return f"""
+        SELECT
+            CAST(FlightDate AS DATE)                           AS flight_date,
+            month(CAST(FlightDate AS DATE))                    AS month,
+            isodow(CAST(FlightDate AS DATE))                   AS dow,
+            CAST(Reporting_Airline AS VARCHAR)                 AS carrier,
+            CAST(Origin AS VARCHAR)                            AS origin,
+            CAST(Dest AS VARCHAR)                              AS dest,
+            {dep_hour}                                         AS dep_hour,
+            {arr_hour}                                         AS arr_hour,
+            {TIME_BLOCK_SQL.format(h=dep_hour)}                AS dep_block,
+            {TIME_BLOCK_SQL.format(h=arr_hour)}                AS arr_block,
+            TRY_CAST(ArrDelay AS DOUBLE)                       AS arr_delay,
+            CAST(Cancelled AS DOUBLE) = 1                      AS cancelled,
+            COALESCE(TRY_CAST(CarrierDelay AS DOUBLE), 0)      AS carrier_min,
+            COALESCE(TRY_CAST(WeatherDelay AS DOUBLE), 0)      AS weather_min,
+            COALESCE(TRY_CAST(NASDelay AS DOUBLE), 0)          AS nas_min,
+            COALESCE(TRY_CAST(SecurityDelay AS DOUBLE), 0)     AS security_min,
+            COALESCE(TRY_CAST(LateAircraftDelay AS DOUBLE), 0) AS late_aircraft_min
+        FROM {source}
+        WHERE Origin IN ({airports}) AND Dest IN ({airports})
+          AND COALESCE(CAST(Diverted AS DOUBLE), 0) = 0
+          AND (CAST(Cancelled AS DOUBLE) = 1 OR TRY_CAST(ArrDelay AS DOUBLE) IS NOT NULL)
+          AND ({where})
+    """
+
+
 def clean_csv(con: duckdb.DuckDBPyConnection, csv_glob: str, out: Path) -> int:
     """One raw BTS CSV (or glob) -> one compact, typed Parquet file scoped to the top-30 airports."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    airports = ", ".join(f"'{c}'" for c in AIRPORTS)
-    con.execute(f"""
-        COPY (
-            SELECT
-                CAST(FlightDate AS DATE)                      AS flight_date,
-                CAST(Month AS INTEGER)                        AS month,
-                CAST(DayOfWeek AS INTEGER)                    AS dow,
-                Reporting_Airline                             AS carrier,
-                Origin                                        AS origin,
-                Dest                                          AS dest,
-                CAST(CRSDepTime AS INTEGER) // 100 % 24       AS dep_hour,
-                CAST(CRSArrTime AS INTEGER) // 100 % 24       AS arr_hour,
-                {TIME_BLOCK_SQL.format(h="CAST(CRSDepTime AS INTEGER) // 100 % 24")} AS dep_block,
-                {TIME_BLOCK_SQL.format(h="CAST(CRSArrTime AS INTEGER) // 100 % 24")} AS arr_block,
-                TRY_CAST(ArrDelay AS DOUBLE)                  AS arr_delay,
-                CAST(Cancelled AS DOUBLE) = 1                 AS cancelled,
-                COALESCE(TRY_CAST(CarrierDelay AS DOUBLE), 0)      AS carrier_min,
-                COALESCE(TRY_CAST(WeatherDelay AS DOUBLE), 0)      AS weather_min,
-                COALESCE(TRY_CAST(NASDelay AS DOUBLE), 0)          AS nas_min,
-                COALESCE(TRY_CAST(SecurityDelay AS DOUBLE), 0)     AS security_min,
-                COALESCE(TRY_CAST(LateAircraftDelay AS DOUBLE), 0) AS late_aircraft_min
-            FROM read_csv('{csv_glob}', header = true, union_by_name = true, all_varchar = true)
-            WHERE Origin IN ({airports}) AND Dest IN ({airports})
-              AND COALESCE(CAST(Diverted AS DOUBLE), 0) = 0
-              AND (CAST(Cancelled AS DOUBLE) = 1 OR TRY_CAST(ArrDelay AS DOUBLE) IS NOT NULL)
-        ) TO '{out}' (FORMAT parquet, COMPRESSION zstd)
-    """)
+    source = f"read_csv('{csv_glob}', header = true, union_by_name = true, all_varchar = true)"
+    con.execute(f"COPY ({clean_select(source)}) TO '{out}' (FORMAT parquet, COMPRESSION zstd)")
     return con.sql(f"SELECT count(*) FROM read_parquet('{out}')").fetchall()[0][0]
 
 
