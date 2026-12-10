@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: flightrisk
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: CONTACT_EMAIL
+        sync: false

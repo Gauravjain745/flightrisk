@@ -1,0 +1,4 @@
+-r requirements.txt
+pyarrow==26.0.1
+pytest==9.1.1
+ruff==0.17.6

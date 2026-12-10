@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlightRisk: know your trip's odds before you book</title>
+<meta name="description" content="Delay and cancellation odds for US flights, by airline and time of day, from millions of real flights.">
+<link rel="stylesheet" href="/static/styles.css">
+<script src="/static/chart.umd.min.js" defer></script>
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="hero">
+  <nav class="topnav">
+    <span class="brand">✈ FlightRisk</span>
+    <a href="/docs">API</a>
+  </nav>
+  <div class="hero-inner">
+    <h1>Know your trip's odds before you book.</h1>
+    <p>Delay and cancellation patterns from <strong id="h-flights">millions of</strong> <span id="h-kind">real</span> US flights,
+       a machine-learning risk model, live airport status and plain-English advice.</p>
+
+    <form id="search" class="search" autocomplete="off">
+      <label>From<select id="origin" required></select></label>
+      <button type="button" id="swap" class="swap" aria-label="Swap airports">⇄</button>
+      <label>To<select id="dest" required></select></label>
+      <label>Date<input type="date" id="date" required></label>
+      <label>Departure
+        <select id="block">
+          <option value="">Any time</option>
+          <option value="morning">Morning (5–10)</option>
+          <option value="midday">Midday (11–3)</option>
+          <option value="evening">Evening (4–8)</option>
+          <option value="night">Night (9+)</option>
+        </select>
+      </label>
+      <button type="submit" class="primary">Check trip</button>
+    </form>
+    <div class="examples">Try:
+      <button type="button" data-route="ORD-LGA">Chicago → New York</button>
+      <button type="button" data-route="ATL-MCO">Atlanta → Orlando</button>
+      <button type="button" data-route="SFO-SEA">San Francisco → Seattle</button>
+    </div>
+  </div>
+</header>
+
+<main id="results" hidden>
+  <section class="summary">
+    <h2 id="r-title"></h2>
+    <p id="r-scope" class="muted"></p>
+  </section>
+
+  <section class="kpis">
+    <div class="kpi"><span>Arrives on time</span><strong id="k-ontime"></strong><small>within 15 min of schedule</small></div>
+    <div class="kpi"><span>Typical delay</span><strong id="k-delay"></strong><small>when a flight is late</small></div>
+    <div class="kpi"><span>Cancellations</span><strong id="k-cancel"></strong><small>of scheduled flights</small></div>
+    <div class="kpi accent"><span>Model estimate for your date</span><strong id="k-model"></strong><small>chance of a 15+ min delay or cancellation</small></div>
+  </section>
+
+  <section class="card advice">
+    <div class="card-head"><h3>What this means for you</h3><span id="a-engine" class="tag"></span></div>
+    <p id="advice" class="advice-text">Analyzing…</p>
+  </section>
+
+  <section class="grid">
+    <div class="card">
+      <h3>Airlines on this route</h3>
+      <div class="chart"><canvas id="c-airlines"></canvas></div>
+    </div>
+    <div class="card">
+      <h3>Why flights get delayed here</h3>
+      <div class="chart"><canvas id="c-causes"></canvas></div>
+    </div>
+    <div class="card">
+      <h3>Disruption by departure hour</h3>
+      <div class="chart"><canvas id="c-hours"></canvas></div>
+    </div>
+    <div class="card">
+      <h3>Disruption by day of week</h3>
+      <div class="chart"><canvas id="c-days"></canvas></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h3>Live airport conditions</h3><span class="tag">FAA · NWS</span></div>
+    <div class="live" id="live"></div>
+  </section>
+
+  <section class="card">
+    <h3>Layover check</h3>
+    <p class="muted">Connecting somewhere? See how well your layover holds up against real arrival delays at that airport.</p>
+    <form id="layover" class="layover">
+      <label>Connecting at<select id="l-airport" required></select></label>
+      <label>Arriving<select id="l-block">
+        <option value="morning">Morning</option><option value="midday" selected>Midday</option>
+        <option value="evening">Evening</option><option value="night">Night</option></select></label>
+      <label>Layover (min)<input type="number" id="l-min" min="20" max="600" value="60" required></label>
+      <button type="submit" class="primary">Check layover</button>
+    </form>
+    <div id="l-result" class="l-result" hidden></div>
+  </section>
+</main>
+
+<footer>
+  <p id="f-meta">Data: U.S. Bureau of Transportation Statistics on-time records · FAA NAS status · National Weather Service.</p>
+  <p>Built with FastAPI, PostgreSQL, DuckDB, scikit-learn and an LLM. Odds describe past patterns, not guarantees.</p>
+</footer>
+</body>
+</html>

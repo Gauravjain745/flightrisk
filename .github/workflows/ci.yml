@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: flightrisk
+          POSTGRES_PASSWORD: flightrisk
+          POSTGRES_DB: flightrisk
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U flightrisk" --health-interval 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check .
+      - name: Migrations apply and roll back on Postgres
+        env:
+          DATABASE_URL: postgresql://flightrisk:flightrisk@localhost:5432/flightrisk
+        run: alembic upgrade head && alembic downgrade base
+      - name: Tests (runs the real pipeline on synthetic data)
+        run: pytest -q
+
+  docker:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t flightrisk .

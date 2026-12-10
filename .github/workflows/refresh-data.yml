@@ -1,0 +1,59 @@
+name: Refresh data and retrain
+
+# Runs entirely in the cloud. Cleaned monthly Parquet files are kept as assets on the "data"
+# GitHub Release, so each run downloads only months it doesn't already have.
+on:
+  schedule:
+    - cron: "17 9 20 * *"    # monthly, after BTS publishes the previous month
+  workflow_dispatch:
+    inputs:
+      months:
+        description: "Rolling window of months to keep"
+        default: "24"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-data
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      GH_TOKEN: ${{ github.token }}
+      MONTHS: ${{ github.event.inputs.months || '24' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Restore cleaned partitions from the data release
+        run: |
+          mkdir -p data/clean
+          gh release view data >/dev/null 2>&1 || gh release create data --title "FlightRisk dataset" \
+            --notes "Cleaned BTS on-time flights for the 30 busiest US airports, one Parquet file per month. Rebuilt monthly by GitHub Actions."
+          gh release download data --pattern 'flights_*.parquet' --dir data/clean || echo "no partitions yet"
+
+      - name: Ingest new months, load Supabase, retrain
+        run: alembic upgrade head && python -m pipeline.run --months "$MONTHS"
+
+      - name: Publish partitions to the data release
+        run: |
+          gh release upload data data/clean/flights_*.parquet --clobber
+          for asset in $(gh release view data --json assets --jq '.assets[].name'); do
+            [ -f "data/clean/$asset" ] || gh release delete-asset data "$asset" --yes
+          done
+
+      - name: Commit retrained model (triggers redeploy)
+        run: |
+          git config user.name "flightrisk-bot"
+          git config user.email "actions@github.com"
+          git add models/
+          git diff --cached --quiet || { git commit -m "Retrain delay model on latest BTS data" && git push; }
