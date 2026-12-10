@@ -95,7 +95,7 @@ def ingest_hf(months: int, clean_dir: Path = CLEAN_DIR, urls: list[str] | None =
             else:
                 _get(client, url, local)
             columns = {r[0].lower() for r in con.sql(f"DESCRIBE SELECT * FROM read_parquet('{local}')").fetchall()}
-            if not REQUIRED <= columns:
+            if not columns >= REQUIRED:
                 logger.info("skipping mirror file %d: not flight records (%d columns)", i, len(columns))
                 local.unlink()
                 continue
